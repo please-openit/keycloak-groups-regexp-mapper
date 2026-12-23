@@ -1,7 +1,10 @@
 package it.pleaseopen.protocolmapper.groupfilterregexp;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -17,11 +20,14 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.keycloak.models.GroupModel;
 import org.keycloak.models.ProtocolMapperModel;
 import org.keycloak.models.UserModel;
 import org.keycloak.models.UserSessionModel;
 import org.keycloak.protocol.ProtocolMapper;
+import org.keycloak.protocol.ProtocolMapperConfigException;
 import org.keycloak.protocol.oidc.OIDCLoginProtocol;
 import org.keycloak.provider.ProviderConfigProperty;
 import org.keycloak.representations.AccessToken;
@@ -54,6 +60,28 @@ class GroupFilterRegexpMembershipMapperTest {
     void addsNoClaimWithoutAMatch(String regexp, boolean fullPath) {
         Object claim = claim(regexp, fullPath);
         assertTrue(claim == null || List.of().equals(claim), () -> "Unexpected claim: " + claim);
+    }
+
+    /** The login must go on, without exposing the groups that could not be filtered. */
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", " ", "(", "[a-", "*"})
+    void addsNoClaimWithoutAValidExpression(String regexp) {
+        assertNull(claim(regexp, false));
+        assertNull(claim(regexp, true));
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", " ", "(", "[a-", "*"})
+    void refusesToSaveAnInvalidExpression(String regexp) {
+        assertThrows(ProtocolMapperConfigException.class, () -> mapper.validateConfig(null, null, null, model(regexp, false)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {".*", "^app-", "^/staff/", "^(staff|app-reader)$"})
+    void savesAValidExpression(String regexp) {
+        assertDoesNotThrow(() -> mapper.validateConfig(null, null, null, model(regexp, false)));
     }
 
     /** One matching group must still give a list. */
@@ -107,13 +135,19 @@ class GroupFilterRegexpMembershipMapperTest {
         UserSessionModel userSession = mock(UserSessionModel.class);
         when(userSession.getUser()).thenReturn(user);
 
+        AccessToken token = new AccessToken();
+        mapper.setClaim(token, model(regexp, fullPath), userSession);
+        return token.getOtherClaims().get("groups");
+    }
+
+    private static ProtocolMapperModel model(String regexp, boolean fullPath) {
         ProtocolMapperModel model =
                 GroupFilterRegexpMembershipMapper.create("groups", "groups", false, null, true, true, true);
-        model.getConfig().put("regexp", regexp);
+        if (regexp != null) {
+            model.getConfig().put("regexp", regexp);
+        }
         model.getConfig().put("full.path", String.valueOf(fullPath));
-        AccessToken token = new AccessToken();
-        mapper.setClaim(token, model, userSession);
-        return token.getOtherClaims().get("groups");
+        return model;
     }
 
     private static GroupModel group(String name, GroupModel parent) {

@@ -1,9 +1,14 @@
 package it.pleaseopen.protocolmapper.groupfilterregexp;
 
+import org.jboss.logging.Logger;
 import org.keycloak.models.GroupModel;
+import org.keycloak.models.KeycloakSession;
+import org.keycloak.models.ProtocolMapperContainerModel;
 import org.keycloak.models.ProtocolMapperModel;
+import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserSessionModel;
 import org.keycloak.models.utils.ModelToRepresentation;
+import org.keycloak.protocol.ProtocolMapperConfigException;
 import org.keycloak.protocol.ProtocolMapperUtils;
 import org.keycloak.protocol.oidc.OIDCLoginProtocol;
 import org.keycloak.protocol.oidc.mappers.*;
@@ -20,6 +25,8 @@ import java.util.stream.Collectors;
 
 public class GroupFilterRegexpMembershipMapper extends AbstractOIDCProtocolMapper implements OIDCAccessTokenMapper, OIDCIDTokenMapper, UserInfoTokenMapper, TokenIntrospectionTokenMapper {
 
+    private static final Logger logger = Logger.getLogger(GroupFilterRegexpMembershipMapper.class);
+
     private static final List<ProviderConfigProperty> configProperties = new ArrayList<ProviderConfigProperty>();
 
     static {
@@ -35,7 +42,7 @@ public class GroupFilterRegexpMembershipMapper extends AbstractOIDCProtocolMappe
         property2.setLabel("Regexp for filtering on groups names");
         property2.setType(ProviderConfigProperty.STRING_TYPE);
         property2.setDefaultValue("");
-        property2.setHelpText("A regexp to filter groups names");
+        property2.setHelpText("A regexp to filter groups names, required");
         configProperties.add(property1);
         configProperties.add(property2);
         OIDCAttributeMapperHelper.addIncludeInTokensConfig(configProperties, GroupMembershipMapper.class);
@@ -73,8 +80,28 @@ public class GroupFilterRegexpMembershipMapper extends AbstractOIDCProtocolMappe
     }
 
 
+    /** Refuses a mapper without a valid expression when it is created or updated, alone, with its client or with an imported realm. */
+    @Override
+    public void validateConfig(KeycloakSession session, RealmModel realm, ProtocolMapperContainerModel client, ProtocolMapperModel mapperModel) throws ProtocolMapperConfigException {
+        try {
+            compileRegexp(mapperModel);
+        } catch (IllegalArgumentException e) {
+            throw new ProtocolMapperConfigException(e.getMessage(), e);
+        }
+    }
+
+    /** @throws IllegalArgumentException when the expression is missing or invalid */
+    private static Pattern compileRegexp(ProtocolMapperModel mappingModel) {
+        String regexp = mappingModel.getConfig().get("regexp");
+        if (regexp == null || regexp.isBlank()) {
+            throw new IllegalArgumentException("the regexp is missing");
+        }
+        return Pattern.compile(regexp);
+    }
+
     /**
      * Adds the group membership information to the {@link IDToken#otherClaims}.
+     * Without a valid expression (a mapper saved before validateConfig existed), the claim is not added and the error is logged: the login goes on, and no unfiltered group is exposed.
      * @param token
      * @param mappingModel
      * @param userSession
@@ -83,7 +110,13 @@ public class GroupFilterRegexpMembershipMapper extends AbstractOIDCProtocolMappe
         Function<GroupModel, String> toGroupRepresentation = useFullPath(mappingModel) ?
                 ModelToRepresentation::buildGroupPath : GroupModel::getName;
         //List<String> membership = userSession.getUser().getGroupsStream().map(toGroupRepresentation).collect(Collectors.toList());
-        Pattern pattern = Pattern.compile(mappingModel.getConfig().get("regexp"));
+        Pattern pattern;
+        try {
+            pattern = compileRegexp(mappingModel);
+        } catch (IllegalArgumentException e) {
+            logger.errorf("Protocol mapper '%s' ignored, invalid regexp: %s", mappingModel.getName(), e.getMessage());
+            return;
+        }
 
         List<String> membership = userSession.getUser().getGroupsStream().map(toGroupRepresentation).collect(Collectors.toList()).stream()
                 .filter(pattern.asPredicate())

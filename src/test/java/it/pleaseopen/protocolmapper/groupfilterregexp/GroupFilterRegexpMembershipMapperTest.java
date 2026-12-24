@@ -11,8 +11,10 @@ import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.text.MessageFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.ServiceLoader;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -71,11 +73,15 @@ class GroupFilterRegexpMembershipMapperTest {
         assertNull(claim(regexp, true));
     }
 
+    /** Keycloak 26.8.2 formats the message this way: without key, or with a brace, it fails with an HTTP 500 error. */
     @ParameterizedTest
     @NullSource
-    @ValueSource(strings = {"", " ", "(", "[a-", "*"})
+    @ValueSource(strings = {"", " ", "(", "[a-", "*", "a{", "\\p{foo}"})
     void refusesToSaveAnInvalidExpression(String regexp) {
-        assertThrows(ProtocolMapperConfigException.class, () -> mapper.validateConfig(null, null, null, model(regexp, false)));
+        ProtocolMapperConfigException error = assertThrows(ProtocolMapperConfigException.class,
+                () -> mapper.validateConfig(null, null, null, model(regexp, false)));
+        String message = new Properties().getProperty(error.getMessageKey(), error.getMessage());
+        assertEquals("The regexp is missing or invalid", MessageFormat.format(message, error.getParameters()));
     }
 
     @ParameterizedTest

@@ -80,13 +80,19 @@ public class GroupFilterRegexpMembershipMapper extends AbstractOIDCProtocolMappe
     }
 
 
-    /** Refuses a mapper without a valid expression when it is created or updated, alone, with its client or with an imported realm. */
+    /**
+     * Refuses a mapper without a valid expression when it is created or updated. Since 26.8.3, Keycloak also
+     * checks the mappers of an updated client and of an imported realm.
+     * Until 26.8.2, Keycloak answers with an HTTP 500 error when the exception has no message key, and reads the
+     * message as a MessageFormat pattern: the expression and the reason, which can hold braces, are only logged.
+     */
     @Override
     public void validateConfig(KeycloakSession session, RealmModel realm, ProtocolMapperContainerModel client, ProtocolMapperModel mapperModel) throws ProtocolMapperConfigException {
         try {
             compileRegexp(mapperModel);
         } catch (IllegalArgumentException e) {
-            throw new ProtocolMapperConfigException(e.getMessage(), e);
+            logger.warnf("Protocol mapper '%s' refused, invalid regexp: %s", mapperModel.getName(), e.getMessage());
+            throw new ProtocolMapperConfigException("The regexp is missing or invalid", "groupRegexpInvalid", e);
         }
     }
 

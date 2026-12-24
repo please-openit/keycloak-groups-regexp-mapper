@@ -39,9 +39,9 @@ The expression follows the syntax of [`java.util.regex.Pattern`](https://docs.or
 - It is searched anywhere in the name: `admin` keeps `admin` and `app-admin`. Use `^admin$` to keep only `admin`.
 - When **Full group path** is on, it applies to the path: use `^/staff/`, not `^staff/`.
 
-The expression is required. When it is missing or invalid, Keycloak refuses to save the mapper, to save the client that contains it, and to import a realm that contains it ("Invalid protocol mapper configuration", the reason is in the server log).
+The expression is required. When it is missing or invalid, Keycloak refuses to save the mapper; the reason is in the server log. Since Keycloak 26.8.3, it also refuses to save the client that contains it, and to import a realm that contains it.
 
-For a mapper saved before this check existed, the claim is not added to the token, the login goes on, and an error is logged. Set its expression before changing its client or exporting its realm.
+For a mapper that was saved or imported without this check, the claim is not added to the token, the login goes on, and an error is logged. Set its expression before changing its client or exporting its realm.
 
 ## Tests
 
